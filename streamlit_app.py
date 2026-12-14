@@ -1,132 +1,316 @@
-import joblib
-import os
 
-# 1. Simpan pipeline terbaik beserta metadata threshold optimal
-artifact = {
-    "model_name": best_model_name,
-    "pipeline": fitted_pipes[best_model_name],
-    "threshold": float(opt_row["threshold"]) if "opt_row" in globals() else 0.5,
-    "feature_columns": list(X_train.columns),
-}
-
-model_artifact_path = os.path.join(OUT_DIR, "fraud_model_artifact.joblib")
-joblib.dump(artifact, model_artifact_path)
-print("Artefak model tersimpan di:", model_artifact_path)
-
-# 2. Tulis skrip aplikasi Streamlit lengkap (streamlit_app.py) tanpa menggunakan magic commands
-streamlit_code = f'''import streamlit as st
+import streamlit as st
 import pandas as pd
 import numpy as np
 import joblib
 import os
+from pathlib import Path
 
-# Konfigurasi halaman Streamlit
+# ==========================================
+# 1. KONFIGURASI HALAMAN
+# ==========================================
+
 st.set_page_config(
-    page_title="Deteksi Penipuan Kartu Kredit",
+    page_title="Deteksi Fraud Kartu Kredit",
     page_icon="💳",
-    layout="centered"
+    layout="wide"
 )
 
-# Judul Utama Aplikasi
-st.title("💳 Sistem Deteksi Fraud Kartu Kredit")
+st.title("💳 Sistem Deteksi Dini Transaksi Fraud Kartu Kredit")
+
 st.write("""
-Aplikasi ini mensimulasikan deployment model Machine Learning untuk mendeteksi transaksi kartu kredit yang mencurigakan (Fraud).
-Sistem menggunakan model terbaik yang telah dilatih dengan optimasi threshold berbasis biaya (*cost-sensitive threshold*).
+Aplikasi ini digunakan untuk mendeteksi transaksi kartu kredit
+yang berpotensi mengalami fraud atau penipuan menggunakan
+model Machine Learning.
+
+Sistem menggunakan model terbaik yang telah dilatih
+dengan optimasi threshold berbasis biaya (Cost-Sensitive Threshold).
 """)
 
-# Menentukan lokasi file artefak secara dinamis
-ARTIFACT_PATH = "{model_artifact_path}"
-if not os.path.exists(ARTIFACT_PATH):
-    # Jika dijalankan di luar Colab (lokal), coba cek direktori saat ini
-    ARTIFACT_PATH = "fraud_model_artifact.joblib"
+# ==========================================
+# 2. MENENTUKAN LOKASI MODEL
+# ==========================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+possible_paths = [
+    Path(os.getenv("FRAUD_MODEL_PATH", "")) if os.getenv("FRAUD_MODEL_PATH") else None,
+    BASE_DIR / "fraud_model_artifact.joblib",
+    BASE_DIR / "outputs" / "fraud_model_artifact.joblib",
+    Path("/content/outputs/fraud_model_artifact.joblib")
+]
+
+ARTIFACT_PATH = next(
+    (p for p in possible_paths if p is not None and p.is_file()),
+    None
+)
+
+# ==========================================
+# 3. MEMUAT MODEL MACHINE LEARNING
+# ==========================================
 
 @st.cache_resource
 def load_model_artifact(path):
-    if os.path.exists(path):
-        return joblib.load(path)
-    return None
+    return joblib.load(path)
 
-artifact = load_model_artifact(ARTIFACT_PATH)
+if ARTIFACT_PATH is None:
 
-if artifact is None:
-    st.error(f"File artefak model (`{{ARTIFACT_PATH}}`) tidak ditemukan! Sila jalankan pelatihan model terlebih dahulu di Colab untuk menyimpan model.")
-else:
-    # Ekstrak komponen dari artefak
-    model_name = artifact.get("model_name", "LightGBM")
-    pipe = artifact["pipeline"]
-    threshold = artifact.get("threshold", 0.06)
-    feature_cols = artifact["feature_columns"]
+    st.error(
+        "File model fraud_model_artifact.joblib tidak ditemukan."
+    )
 
-    # Menampilkan informasi model aktif
-    st.sidebar.markdown("### 🛠️ Informasi Model")
-    st.sidebar.info(f"**Model Aktif:** {{model_name}}\n\n**Ambang Batas (Threshold):** {{threshold:.2f}}")
-    st.sidebar.markdown("""
-    *Threshold disesuaikan berdasarkan analisis biaya finansial (menekan False Negative dengan biaya Rp100 vs False Positive Rp5).* 
+    st.warning("""
+    Pastikan file artefak model sudah tersedia di repository GitHub
+    dan berada satu folder dengan streamlit_app.py,
+    atau sesuaikan lokasi file model.
     """)
 
-    st.subheader("📥 Input Data Transaksi")
-    st.write("Masukkan detail informasi transaksi di bawah ini untuk melakukan verifikasi risiko:")
+    st.stop()
 
-    # Kita buat default value menggunakan nilai median dari dataset (atau nilai netral jika tidak ada)
-    col1, col2 = st.columns(2)
+try:
+    artifact = load_model_artifact(str(ARTIFACT_PATH))
 
-    with col1:
-        time_val = st.number_input("Waktu Transaksi (Detik dari baseline)", min_value=0.0, value=80000.0, step=100.0)
-        v14_val = st.number_input("Fitur PCA V14 (Sangat Sensitif)", value=-0.4, step=0.1)
-        v12_val = st.number_input("Fitur PCA V12", value=-0.2, step=0.1)
+except Exception as e:
+    st.error(f"Gagal memuat model: {e}")
+    st.stop()
 
-    with col2:
-        amount_val = st.number_input("Jumlah Transaksi (Amount dalam USD/Rupiah)", min_value=0.0, value=85.0, step=5.0)
-        v17_val = st.number_input("Fitur PCA V17", value=-0.1, step=0.1)
-        v10_val = st.number_input("Fitur PCA V10", value=-0.1, step=0.1)
+# ==========================================
+# 4. EKSTRAK KOMPONEN MODEL
+# ==========================================
 
-    # Fitur PCA lainnya yang tidak di-input manual diisi dengan default 0.0
-    if st.button("🔍 Analisis Risiko Transaksi", use_container_width=True):
-        # Buat dictionary data
-        input_data = {{col: 0.0 for col in feature_cols}}
-        input_data["Time"] = time_val
-        input_data["Amount"] = amount_val
-        input_data["V14"] = v14_val
-        input_data["V12"] = v12_val
-        input_data["V17"] = v17_val
-        input_data["V10"] = v10_val
+try:
+    model_name = artifact.get("model_name", "Machine Learning")
+    pipe = artifact["pipeline"]
+    threshold = float(artifact.get("threshold", 0.06))
+    feature_cols = list(artifact["feature_columns"])
 
-        # Konversi ke DataFrame
-        input_df = pd.DataFrame([input_data])
+    if not 0 <= threshold <= 1:
+        raise ValueError("Threshold harus berada antara 0 dan 1.")
 
-        # Prediksi Probabilitas
-        proba = float(pipe.predict_proba(input_df)[:, 1][0])
+    if not hasattr(pipe, "predict_proba"):
+        raise ValueError("Pipeline tidak mendukung predict_proba.")
+
+except (KeyError, TypeError, ValueError) as e:
+    st.error(f"Struktur artefak model tidak valid: {e}")
+    st.stop()
+
+# ==========================================
+# 5. INFORMASI MODEL
+# ==========================================
+
+st.sidebar.markdown("## ⚙️ Pengaturan Keputusan")
+
+st.sidebar.success(f"""
+**Model Aktif:** {model_name}
+
+**Threshold Aktif:** {threshold:.2f}
+""")
+
+st.sidebar.info("""
+Threshold digunakan sebagai batas keputusan
+untuk menentukan apakah transaksi terindikasi fraud.
+""")
+
+st.sidebar.markdown("---")
+
+st.sidebar.markdown("### Informasi Sistem")
+
+st.sidebar.write("**Metode:** Machine Learning")
+
+st.sidebar.write("**Prediksi:** Fraud / Normal")
+
+st.sidebar.write("**Fitur:** Time, Amount, V1–V28")
+
+# ==========================================
+# 6. INPUT DATA TRANSAKSI
+# ==========================================
+
+st.header("📥 Input Data Transaksi")
+
+st.write("""
+Masukkan karakteristik transaksi kartu kredit
+untuk melakukan analisis risiko fraud.
+""")
+
+col1, col2 = st.columns(2)
+
+with col1:
+
+    time_val = st.number_input(
+        "Waktu Transaksi (Time)",
+        min_value=0.0,
+        value=80000.0,
+        step=100.0
+    )
+
+    v14_val = st.number_input(
+        "Fitur PCA V14",
+        value=-0.4,
+        step=0.1
+    )
+
+    v12_val = st.number_input(
+        "Fitur PCA V12",
+        value=-0.2,
+        step=0.1
+    )
+
+with col2:
+
+    amount_val = st.number_input(
+        "Jumlah Transaksi (Amount)",
+        min_value=0.0,
+        value=85.0,
+        step=5.0
+    )
+
+    v17_val = st.number_input(
+        "Fitur PCA V17",
+        value=-0.1,
+        step=0.1
+    )
+
+    v10_val = st.number_input(
+        "Fitur PCA V10",
+        value=-0.1,
+        step=0.1
+    )
+
+# ==========================================
+# 7. VALIDASI FITUR MODEL
+# ==========================================
+
+required_inputs = [
+    "Time", "Amount", "V14", "V12", "V17", "V10"
+]
+
+missing_features = [
+    col for col in required_inputs
+    if col not in feature_cols
+]
+
+if missing_features:
+    st.error(
+        f"Fitur berikut tidak ditemukan dalam model: {missing_features}"
+    )
+    st.stop()
+
+# ==========================================
+# 8. PROSES PREDIKSI
+# ==========================================
+
+if st.button(
+    "🔍 Analisis Risiko Transaksi",
+    use_container_width=True
+):
+
+    try:
+
+        # Membuat data berdasarkan fitur pelatihan
+        input_data = {
+            col: 0.0 for col in feature_cols
+        }
+
+        input_data.update({
+            "Time": time_val,
+            "Amount": amount_val,
+            "V14": v14_val,
+            "V12": v12_val,
+            "V17": v17_val,
+            "V10": v10_val
+        })
+
+        # Menyesuaikan urutan kolom dengan model
+        input_df = pd.DataFrame(
+            [[input_data[col] for col in feature_cols]],
+            columns=feature_cols
+        )
+
+        # Melakukan prediksi probabilitas
+        proba = float(
+            pipe.predict_proba(input_df)[0, 1]
+        )
+
+        # Menentukan status transaksi
         is_fraud = proba >= threshold
 
-        # Menampilkan Hasil
-        st.subheader("📊 Hasil Evaluasi Sistem")
-        
-        # Kolom metrik
-        m_col1, m_col2 = st.columns(2)
-        with m_col1:
-            st.metric("Probabilitas Indikasi Fraud", f"{{proba:.2%}}")
-        with m_col2:
-            st.metric("Ambang Batas Keputusan", f"{{threshold:.2%}}")
+        # ==================================
+        # 9. MENAMPILKAN HASIL
+        # ==================================
+
+        st.markdown("---")
+
+        st.header("📊 Hasil Evaluasi Sistem")
+
+        metric1, metric2 = st.columns(2)
+
+        with metric1:
+            st.metric(
+                "Probabilitas Fraud",
+                f"{proba:.2%}"
+            )
+
+        with metric2:
+            st.metric(
+                "Threshold Keputusan",
+                f"{threshold:.2%}"
+            )
+
+        st.progress(proba)
 
         if is_fraud:
-            st.error("⚠️ **STATUS: TRANSAKSI BERISIKO FRAUD / PENIPUAN**")
-            st.markdown(f"""
-            **Rekomendasi Tindakan:**
-            - Transaksi ditahan sementara waktu.
-            - Segera lakukan verifikasi manual atau hubungi pemilik kartu kredit.
-            """)
-        else:
-            st.success("✅ **STATUS: TRANSAKSI AMAN (NORMAL)**")
+
+            st.error(
+                "🚨 STATUS: TERINDIKASI FRAUD"
+            )
+
+            st.subheader("Rekomendasi Tindakan")
+
             st.markdown("""
-            **Rekomendasi Tindakan:**
-            - Transaksi dapat langsung diproses tanpa hambatan.
+            - Tahan otorisasi transaksi sementara.
+            - Lakukan verifikasi OTP atau konfirmasi
+              kepada pemegang kartu.
+            - Lakukan pemeriksaan lebih lanjut.
+            - Catat transaksi ke dalam log investigasi
+              tim anti-fraud.
             """)
-'''
 
-# Gunakan penulisan file Python standar agar tidak terjadi SyntaxError di script lokal
-app_path = "/mount/src/project_uas/streamlit_app.py"
-os.makedirs(os.path.dirname(app_path), exist_ok=True)
-with open(app_path, "w", encoding="utf-8") as f:
-    f.write(streamlit_code)
+        else:
 
-print("Skrip Streamlit yang valid tersimpan di:", app_path)
+            st.success(
+                "✅ STATUS: TRANSAKSI NORMAL"
+            )
+
+            st.subheader("Rekomendasi Tindakan")
+
+            st.markdown("""
+            - Transaksi tidak terindikasi fraud
+              berdasarkan threshold model.
+            - Transaksi dapat dilanjutkan sesuai
+              prosedur otorisasi yang berlaku.
+            """)
+
+        # Menampilkan detail input
+        with st.expander("Lihat Detail Data Transaksi"):
+
+            st.dataframe(
+                input_df,
+                use_container_width=True
+            )
+
+    except Exception as e:
+
+        st.error(
+            f"Terjadi kesalahan saat melakukan prediksi: {e}"
+        )
+
+# ==========================================
+# 10. FOOTER
+# ==========================================
+
+st.markdown("---")
+
+st.caption(
+    "Sistem Deteksi Dini Transaksi Fraud Kartu Kredit | "
+    "Machine Learning Deployment"
+)
