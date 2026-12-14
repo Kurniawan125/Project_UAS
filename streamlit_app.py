@@ -1,5 +1,20 @@
-%%writefile streamlit_app.py
-import streamlit as st
+import joblib
+import os
+
+# 1. Simpan pipeline terbaik beserta metadata threshold optimal
+artifact = {
+    "model_name": best_model_name,
+    "pipeline": fitted_pipes[best_model_name],
+    "threshold": float(opt_row["threshold"]) if "opt_row" in globals() else 0.5,
+    "feature_columns": list(X_train.columns),
+}
+
+model_artifact_path = os.path.join(OUT_DIR, "fraud_model_artifact.joblib")
+joblib.dump(artifact, model_artifact_path)
+print("Artefak model tersimpan di:", model_artifact_path)
+
+# 2. Tulis skrip aplikasi Streamlit lengkap (streamlit_app.py) tanpa menggunakan magic commands
+streamlit_code = f'''import streamlit as st
 import pandas as pd
 import numpy as np
 import joblib
@@ -20,7 +35,7 @@ Sistem menggunakan model terbaik yang telah dilatih dengan optimasi threshold be
 """)
 
 # Menentukan lokasi file artefak secara dinamis
-ARTIFACT_PATH = "/content/outputs/fraud_model_artifact.joblib"
+ARTIFACT_PATH = "{model_artifact_path}"
 if not os.path.exists(ARTIFACT_PATH):
     # Jika dijalankan di luar Colab (lokal), coba cek direktori saat ini
     ARTIFACT_PATH = "fraud_model_artifact.joblib"
@@ -34,7 +49,7 @@ def load_model_artifact(path):
 artifact = load_model_artifact(ARTIFACT_PATH)
 
 if artifact is None:
-    st.error(f"File artefak model (`{ARTIFACT_PATH}`) tidak ditemukan! Sila jalankan pelatihan model terlebih dahulu di Colab untuk menyimpan model.")
+    st.error(f"File artefak model (`{{ARTIFACT_PATH}}`) tidak ditemukan! Sila jalankan pelatihan model terlebih dahulu di Colab untuk menyimpan model.")
 else:
     # Ekstrak komponen dari artefak
     model_name = artifact.get("model_name", "LightGBM")
@@ -44,7 +59,7 @@ else:
 
     # Menampilkan informasi model aktif
     st.sidebar.markdown("### 🛠️ Informasi Model")
-    st.sidebar.info(f"**Model Aktif:** {model_name}\n\n**Ambang Batas (Threshold):** {threshold:.2f}")
+    st.sidebar.info(f"**Model Aktif:** {{model_name}}\n\n**Ambang Batas (Threshold):** {{threshold:.2f}}")
     st.sidebar.markdown("""
     *Threshold disesuaikan berdasarkan analisis biaya finansial (menekan False Negative dengan biaya Rp100 vs False Positive Rp5).* 
     """)
@@ -68,7 +83,7 @@ else:
     # Fitur PCA lainnya yang tidak di-input manual diisi dengan default 0.0
     if st.button("🔍 Analisis Risiko Transaksi", use_container_width=True):
         # Buat dictionary data
-        input_data = {col: 0.0 for col in feature_cols}
+        input_data = {{col: 0.0 for col in feature_cols}}
         input_data["Time"] = time_val
         input_data["Amount"] = amount_val
         input_data["V14"] = v14_val
@@ -89,9 +104,9 @@ else:
         # Kolom metrik
         m_col1, m_col2 = st.columns(2)
         with m_col1:
-            st.metric("Probabilitas Indikasi Fraud", f"{proba:.2%}")
+            st.metric("Probabilitas Indikasi Fraud", f"{{proba:.2%}}")
         with m_col2:
-            st.metric("Ambang Batas Keputusan", f"{threshold:.2%}")
+            st.metric("Ambang Batas Keputusan", f"{{threshold:.2%}}")
 
         if is_fraud:
             st.error("⚠️ **STATUS: TRANSAKSI BERISIKO FRAUD / PENIPUAN**")
@@ -106,3 +121,12 @@ else:
             **Rekomendasi Tindakan:**
             - Transaksi dapat langsung diproses tanpa hambatan.
             """)
+'''
+
+# Gunakan penulisan file Python standar agar tidak terjadi SyntaxError di script lokal
+app_path = "/mount/src/project_uas/streamlit_app.py"
+os.makedirs(os.path.dirname(app_path), exist_ok=True)
+with open(app_path, "w", encoding="utf-8") as f:
+    f.write(streamlit_code)
+
+print("Skrip Streamlit yang valid tersimpan di:", app_path)
